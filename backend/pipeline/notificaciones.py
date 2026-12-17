@@ -59,6 +59,17 @@ def buscar_json_en_gold(carpeta_gold: str, nombre_base: str) -> str:
     return max(coincidencias, key=os.path.getmtime)
 
 
+def obtener_cuotas_num(reg: dict) -> int:
+    """Convierte la cantidad de cuotas a entero para poder ordenar correctamente."""
+    valor = reg.get("Cantidad de meses que debe (se auto completa)")
+    if valor is None:
+        valor = reg.get("Cantidad de meses que debe") or reg.get("Cuotas") or 0
+    try:
+        return int(float(valor))
+    except (ValueError, TypeError):
+        return 0
+
+
 def generar_notificaciones_desde_json(nombre_base, plantilla=PLANTILLA_CUERPO):
     """Lee el JSON de Gold (buscándolo en las subcarpetas de fecha) y genera un PDF."""
 
@@ -79,6 +90,10 @@ def generar_notificaciones_desde_json(nombre_base, plantilla=PLANTILLA_CUERPO):
     if not isinstance(registros, list) or not registros:
         raise ValueError("El JSON no contiene registros válidos.")
 
+    # Ordenar registros por cantidad de cuotas (mayor a menor)
+    # Si querés de menor a mayor, quitá "reverse=True"
+    registros.sort(key=obtener_cuotas_num, reverse=True)
+
     # Fecha actual
     hoy = datetime.now()
     fecha = f"{hoy.day} de {MESES[hoy.month - 1]} del {hoy.year}"
@@ -88,15 +103,41 @@ def generar_notificaciones_desde_json(nombre_base, plantilla=PLANTILLA_CUERPO):
     pdf.set_margins(25, 25, 25)
     pdf.set_auto_page_break(False)
 
+    # Ruta del logo (guardalo en backend/assets/logo_vivienda.png)
+    ruta_logo = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "assets", "logo_vivienda.png")
+    )
+    ancho_logo = 25  # ancho en mm
+
     # Generar una notificación por persona
     for reg in registros:
         datos = defaultdict(lambda: "S/D", reg)
         datos.setdefault("Titular 1", datos["Nombre"])
+        datos.setdefault("Titular 2", "")
         datos.setdefault("Cuenta Completa", datos["Cuenta"])
-        datos.setdefault("Cantidad de meses que debe", datos["Cuotas"])
+        datos.setdefault(
+            "Cantidad de meses que debe",
+            datos["Cantidad de meses que debe (se auto completa)"]
+        )
         datos.setdefault("Fecha de firma convenio", "")
 
+        # Armar el texto de Titular / Titulares
+        titular_1 = str(datos["Titular 1"]).strip()
+        titular_2 = str(datos["Titular 2"]).strip()
+
+        if titular_2 and titular_2.lower() not in ("s/d", "none", "nan", "-"):
+            texto_titulares = f"Titulares: {titular_1} y {titular_2}"
+        else:
+            texto_titulares = f"Titular: {titular_1}"
+
         pdf.add_page()
+
+        # Imagen centrada en el encabezado
+        if os.path.exists(ruta_logo):
+            x_centrado = (pdf.w - ancho_logo) / 2
+            pdf.image(ruta_logo, x=x_centrado, y=12, w=ancho_logo)
+            pdf.set_y(52)  # ajusta este valor si tu logo es más alto o más bajo
+
         pdf.set_font("Helvetica", size=11)
 
         # Encabezado
@@ -128,7 +169,7 @@ def generar_notificaciones_desde_json(nombre_base, plantilla=PLANTILLA_CUERPO):
 
         pdf.multi_cell(
             0, 6,
-            limpiar(f"Titular: {datos['Titular 1']}")
+            limpiar(texto_titulares)
         )
 
         pdf.ln(8)
